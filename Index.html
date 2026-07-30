@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tripper GPS Real</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0b0f19;
+      color: #ffffff;
+      font-family: 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .tripper-display {
+      width: 320px;
+      height: 320px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #1a233a 0%, #0c101c 100%);
+      border: 8px solid #2a344d;
+      box-shadow: 0 0 30px rgba(0, 212, 255, 0.15);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 25px 20px;
+      text-align: center;
+    }
+
+    .instruction {
+      font-size: 0.85rem;
+      color: #00d4ff;
+      font-weight: bold;
+      text-transform: uppercase;
+      max-width: 80%;
+      min-height: 2.5em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .arrow-container {
+      width: 90px;
+      height: 90px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.4s ease-out;
+    }
+
+    .arrow-container svg {
+      width: 100%;
+      height: 100%;
+      fill: #00d4ff;
+      filter: drop-shadow(0 0 10px rgba(0, 212, 255, 0.5));
+    }
+
+    .distance {
+      font-size: 2rem;
+      font-weight: 700;
+    }
+
+    .unit {
+      font-size: 0.85rem;
+      color: #8fa0c0;
+    }
+
+    .controls { margin-top: 20px; }
+    button {
+      background: #00d4ff;
+      color: #000;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 20px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="tripper-display">
+    <div class="instruction" id="instruction">Aguardando GPS...</div>
+
+    <div class="arrow-container" id="arrow">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/>
+      </svg>
+    </div>
+
+    <div>
+      <div class="distance" id="dist">--</div>
+      <div class="unit" id="unit">METROS PARA A CURVA</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button onclick="initNavigation()">Iniciar Rota</button>
+  </div>
+
+  <script>
+    const API_KEY = "SUA_CHAVE_OPENROUTESERVICE"; // Cole sua chave do site aqui
+    const targetLat = -23.561684; // Destino Exemplo (Lat)
+    const targetLng = -46.655981; // Destino Exemplo (Lng)
+
+    let steps = [];
+    let currentStepIndex = 0;
+
+    function initNavigation() {
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(async (pos) => {
+          const startLat = pos.coords.latitude;
+          const startLng = pos.coords.longitude;
+          
+          document.getElementById("instruction").innerText = "Calculando rota...";
+          await fetchRoute(startLng, startLat, targetLng, targetLat);
+          
+          // Inicia o monitoramento contínuo
+          navigator.geolocation.watchPosition(updateNavigation, handleError, {
+            enableHighAccuracy: true
+          });
+        }, handleError);
+      }
+    }
+
+    // Busca as instruções da rota na API
+    async function fetchRoute(startLng, startLat, endLng, endLat) {
+      const url = `https://api.openrouteservice.org/v2/directions/driving-car?api_key=${API_KEY}&start=${startLng},${startLat}&end=${endLng},${endLat}`;
+      
+      try {
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        // Armazena todos os passos (curvas) da rota
+        steps = data.features[0].properties.segments[0].steps;
+        currentStepIndex = 0;
+      } catch (err) {
+        document.getElementById("instruction").innerText = "Erro ao buscar rota";
+        console.error(err);
+      }
+    }
+
+    function updateNavigation(position) {
+      if (!steps || steps.length === 0) return;
+
+      const currentStep = steps[currentStepIndex];
+      const userLat = position.coords.latitude;
+      const userLng = position.coords.longitude;
+
+      // Ponto de manobra da curva atual
+      const turnPoint = currentStep.way_points; 
+      
+      // Texto da instrução (ex: "Turn left onto Avenida Paulista")
+      document.getElementById("instruction").innerText = currentStep.instruction;
+
+      // Distância restante da instrução enviada pela API
+      document.getElementById("dist").innerText = Math.round(currentStep.distance);
+
+      // Ângulo/Tipo de manobra para girar a seta
+      // type 0: Frente | 1: Direita | 2: Esquerda | etc.
+      let arrowAngle = getAngleFromAction(currentStep.type);
+      document.getElementById("arrow").style.transform = `rotate(${arrowAngle}deg)`;
+
+      // Se estiver a menos de 15 metros da curva atual, avança para o próximo passo
+      if (currentStep.distance < 15 && currentStepIndex < steps.length - 1) {
+        currentStepIndex++;
+      }
+    }
+
+    // Mapeia o tipo de manobra do OpenRouteService em graus para a seta
+    function getAngleFromAction(type) {
+      switch (type) {
+        case 0: case 11: return 0;    // Siga em frente
+        case 1: case 2:  return 90;   // Curva / Curva acentuada à direita
+        case 3: case 4:  return 45;   // Mantenha à direita
+        case -1: case -2: return -90; // Curva / Curva acentuada à esquerda
+        case -3: case -4: return -45; // Mantenha à esquerda
+        case 6: return 180;           // Retorno (U-turn)
+        default: return 0;
+      }
+    }
+
+    function handleError(err) {
+      console.warn("Erro no GPS:", err.message);
+    }
+  </script>
+</body>
+</html>
